@@ -1,0 +1,10 @@
+{
+  "redirects": [
+    { "source": "/update.json", "destination": "https://github.com/davidrankin2468-a11y/nexus-voice-assistant/releases/latest/download/update.json", "permanent": false },
+    { "source": "/download", "destination": "https://github.com/davidrankin2468-a11y/nexus-voice-assistant/releases/latest/download/NexusVoiceSetup.exe", "permanent": false },
+    { "source": "/downloads/:tag/NexusVoiceSetup.exe", "destination": "https://github.com/davidrankin2468-a11y/nexus-voice-assistant/releases/download/:tag/NexusVoiceSetup.exe", "permanent": false }
+  ],
+  "headers": [
+    { "source": "/update.json", "headers": [{ "key": "Cache-Control", "value": "no-store" }] }
+  ]
+}

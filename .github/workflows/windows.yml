@@ -1,0 +1,100 @@
+name: Windows installer
+on:
+  push:
+    branches: [main]
+    paths: ['assistant/**', 'installer/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a signed update to GitHub Releases
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2022
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build desktop application
+        run: dotnet build assistant/Nexus.csproj -c Release
+      - name: Build installer and sign update manifest
+        id: package
+        shell: pwsh
+        env:
+          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [xml]$project = Get-Content assistant/Nexus.csproj -Raw
+          $version = [string]$project.Project.PropertyGroup.Version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a three-part version.' }
+          Add-Content $env:GITHUB_OUTPUT "version=$version"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $arguments = @("/DAppVersion=$version")
+          if ($env:PUBLISH -eq 'true') {
+            if (!$env:RELEASE_SIGNING_KEY) { throw 'Missing RELEASE_SIGNING_KEY.' }
+            $rsa = [System.Security.Cryptography.RSA]::Create()
+            $rsa.FromXmlString($env:RELEASE_SIGNING_KEY)
+            if ($rsa.KeySize -lt 2048) { throw 'Release signing key must be at least 2048 bits.' }
+            Set-Content dist/release-public.xml $rsa.ToXmlString($false) -Encoding utf8
+            $arguments += '/DSignedUpdates'
+          }
+
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --version=6.4.3 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Installing Inno Setup failed.' }
+          }
+          & $iscc @arguments installer/NexusVoice.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
+
+          if ($env:PUBLISH -eq 'true') {
+            $checksum = (Get-FileHash dist/NexusVoiceSetup.exe -Algorithm SHA256).Hash
+            $payload = @{version = "$version.0"; sha256 = $checksum} | ConvertTo-Json -Compress
+            $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+            $signature = $rsa.SignData($bytes, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            @{manifest = [Convert]::ToBase64String($bytes); signature = [Convert]::ToBase64String($signature)} |
+              ConvertTo-Json -Compress | Set-Content dist/update.json -Encoding utf8
+            $rsa.Dispose()
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-windows
+          path: |
+            dist/NexusVoiceSetup.exe
+            dist/update.json
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexus-windows
+          path: dist
+      - name: Publish signed installer and manifest together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          test -s dist/NexusVoiceSetup.exe
+          test -s dist/update.json
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Nexus Voice $VERSION" --generate-notes --draft dist/NexusVoiceSetup.exe dist/update.json
+          gh release edit "v$VERSION" --draft=false --latest
