@@ -32,6 +32,9 @@ internal sealed class DesktopIndicator : Form
     private SpeechSynthesizer voice;
     private Grammar wakeGrammar;
     private DictationGrammar conversation;
+    private readonly Weather weather;
+    private bool waitingForZip;
+    private bool thinking;
     private bool listening;
     private bool speaking;
     private bool leaving;
@@ -42,6 +45,7 @@ internal sealed class DesktopIndicator : Form
 
     internal DesktopIndicator()
     {
+        weather = new Weather(appData);
         Text = "Nexus Voice";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -128,9 +132,9 @@ internal sealed class DesktopIndicator : Form
         }
     }
 
-    private void Recognized(RecognitionResult result)
+    private async void Recognized(RecognitionResult result)
     {
-        if (leaving || paused || speaking || result.Confidence < 0.55) return;
+        if (leaving || paused || speaking || thinking || result.Confidence < 0.55) return;
         if (result.Grammar == wakeGrammar && !listening)
         {
             listening = true;
@@ -146,13 +150,45 @@ internal sealed class DesktopIndicator : Form
             return;
         }
 
+        if (waitingForZip)
+        {
+            string zip = Weather.ReadZip(command);
+            if (zip == null)
+            {
+                Say("Please say the five digits of your ZIP code, one at a time.");
+                return;
+            }
+            waitingForZip = false;
+            await SpeakTemperatureAsync(zip, "");
+            return;
+        }
+
         var words = command.Split(' ');
         var now = DateTime.Now;
         var answer = "";
         if (words.Contains("time")) answer = "It's " + now.ToString("h:mm tt") + ". ";
         if (words.Contains("date") || words.Contains("day") || words.Contains("today"))
             answer += "Today is " + now.ToString("dddd, MMMM d, yyyy") + ".";
-        Say(answer.Length == 0 ? "You can ask me for the time or date." : answer.Trim());
+        if (words.Any(word => word == "temperature" || word == "weather" || word == "outside"))
+        {
+            await SpeakTemperatureAsync(null, answer.Trim());
+            return;
+        }
+        Say(answer.Length == 0 ? "You can ask me for the time, date, or outdoor temperature." : answer.Trim());
+    }
+
+    private async System.Threading.Tasks.Task SpeakTemperatureAsync(string zip, string prefix)
+    {
+        listeningTimeout.Stop();
+        thinking = true;
+        conversation.Enabled = false;
+        status.Text = "◉  Checking weather";
+        var result = await weather.GetTemperatureAsync(zip);
+        thinking = false;
+        if (leaving || paused || !listening) return;
+        waitingForZip = result == null;
+        var reply = result ?? "For the outdoor temperature, say the five digits of your ZIP code.";
+        Say((prefix + " " + reply).Trim());
     }
 
     private void Say(string text)
@@ -179,12 +215,13 @@ internal sealed class DesktopIndicator : Form
     {
         listeningTimeout.Stop();
         listening = false;
+        waitingForZip = false;
         status.Text = paused ? "○  Microphone paused" : "●  Say Hey Nexus";
         if (wakeGrammar != null) wakeGrammar.Enabled = !paused;
         if (conversation != null) conversation.Enabled = false;
     }
 
-    private bool IsIdle() => !leaving && !listening && !speaking &&
+    private bool IsIdle() => !leaving && !listening && !speaking && !thinking &&
         DateTime.UtcNow - lastInteraction > TimeSpan.FromSeconds(20);
 
     private void ExitAssistant()

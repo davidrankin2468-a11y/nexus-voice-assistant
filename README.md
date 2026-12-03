@@ -4,7 +4,7 @@ Windows 11 desktop assistant with a background microphone listener, tray control
 
 ## Prototype
 
-Say “Hey Nexus,” wait for the spoken prompt, then ask for the time or date. Follow-up commands stay open for 12 seconds after each reply. Say “go to sleep” to end the session. The tray menu lets you pause microphone recognition, hide the indicator, or exit. The current speech implementation uses the Windows en-US recognizer and installed Windows speech voice. Outdoor weather, reminders, Gmail, and natural conversation are pending.
+Say “Hey Nexus,” wait for the spoken prompt, then ask for the time, date, or outdoor temperature. For weather, say your US ZIP code when prompted. It stays on the PC and is used with Open-Meteo to retrieve the local temperature. Follow-up commands stay open for 12 seconds after each reply. Say “go to sleep” to end the session. The tray menu lets you pause microphone recognition, hide the indicator, or exit. The current speech implementation uses the Windows en-US recognizer and installed Windows speech voice. Reminders, Gmail, and natural conversation are pending.
 
 ## Build and release
 
